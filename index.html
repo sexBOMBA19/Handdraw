@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>Hand AR Draw</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+  body { margin:0; overflow:hidden; background:black; }
+  #warning {
+    position: absolute;
+    top: 10%;
+    width: 100%;
+    text-align: center;
+    color: red;
+    font-size: 22px;
+    display: none;
+    z-index: 10;
+  }
+</style>
+</head>
+<body>
+
+<div id="warning">Рука потеряна</div>
+<video id="video" autoplay playsinline style="display:none"></video>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.155/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+
+<script>
+let scene = new THREE.Scene()
+let camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.01, 10)
+camera.position.z = 1.2
+
+let renderer = new THREE.WebGLRenderer({alpha:true})
+renderer.setSize(innerWidth, innerHeight)
+document.body.appendChild(renderer.domElement)
+
+let handGroup = new THREE.Group()
+scene.add(handGroup)
+
+let points = []
+let materialNormal = new THREE.MeshBasicMaterial({color:0x00ffff})
+let materialLost = new THREE.MeshBasicMaterial({color:0xff0000})
+
+for(let i=0;i<21;i++){
+  let m = new THREE.Mesh(
+    new THREE.SphereGeometry(0.01),
+    materialNormal
+  )
+  handGroup.add(m)
+  points.push(m)
+}
+
+let drawLineMaterial = new THREE.LineBasicMaterial({color:0xffffff})
+let drawGeometry = new THREE.BufferGeometry()
+let drawPoints = []
+let drawLine = new THREE.Line(drawGeometry, drawLineMaterial)
+scene.add(drawLine)
+
+let lastPose = null
+let handVisible = false
+
+// Text
+let warning = document.getElementById("warning")
+
+// MediaPipe
+const hands = new Hands({
+  locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`
+})
+
+hands.setOptions({
+  maxNumHands: 1,
+  modelComplexity: 1,
+  minDetectionConfidence: 0.7,
+  minTrackingConfidence: 0.7
+})
+
+hands.onResults(res => {
+  if(res.multiHandLandmarks.length){
+    handVisible = true
+    warning.style.display = "none"
+    lastPose = res.multiHandLandmarks[0]
+
+    lastPose.forEach((p,i)=>{
+      points[i].material = materialNormal
+      points[i].position.set(
+        p.x - 0.5,
+        -p.y + 0.5,
+        -p.z
+      )
+    })
+
+    // pinch detect (thumb + index)
+    let a = lastPose[4]
+    let b = lastPose[8]
+    let dist = Math.hypot(a.x-b.x, a.y-b.y, a.z-b.z)
+
+    if(dist < 0.03){
+      drawPoints.push(
+        points[8].position.clone()
+      )
+      drawGeometry.setFromPoints(drawPoints)
+    }
+
+  } else {
+    handVisible = false
+    warning.style.display = "block"
+
+    if(lastPose){
+      points.forEach(p=>p.material = materialLost)
+    }
+  }
+})
+
+const video = document.getElementById("video")
+
+const cam = new Camera(video,{
+  facingMode: "environment",
+  onFrame: async()=>{ await hands.send({image:video}) }
+})
+
+cam.start()
+
+// Torch
+navigator.mediaDevices.getUserMedia({
+  video:{facingMode:"environment"}
+}).then(stream=>{
+  let track = stream.getVideoTracks()[0]
+  let cap = new ImageCapture(track)
+  cap.getPhotoCapabilities().then(c=>{
+    if(c.torch){
+      track.applyConstraints({advanced:[{torch:true}]})
+    }
+  })
+})
+
+// Render
+function animate(){
+  requestAnimationFrame(animate)
+  handGroup.lookAt(camera.position)
+  renderer.render(scene,camera)
+}
+animate()
+
+</script>
+</body>
+</html>
